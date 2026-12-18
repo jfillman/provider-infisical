@@ -15,9 +15,6 @@ permissions:
 
 jobs:
   tag:
-    # The called workflow creates the tag through the API, which needs contents: write.
-    permissions:
-      contents: write
     uses: crossplane-contrib/provider-workflows/.github/workflows/tag.yml@451c4dc6ad3691b0a702a997a0ac24e8bbc8bbaa # main
     with:
       version: ${{ github.event.inputs.version }}
