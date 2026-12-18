@@ -8,6 +8,11 @@ on:
   issue_comment:
     types: [created]
 
+# The default token is read-only; the two jobs that post commit statuses ask for
+# statuses: write themselves.
+permissions:
+  contents: read
+
 jobs:
   check-permissions:
     runs-on: ubuntu-latest
@@ -16,11 +21,13 @@ jobs:
     steps:
       - name: Get Commenter Permissions
         id: check-permissions
+        env:
+          COMMENT_USER: ${{ github.event.comment.user.login }}
         run: |
           echo "Trigger keyword: '/test-examples'"
 
-          REPO=${{ github.repository }}
-          COMMENTER=${{ github.event.comment.user.login }}
+          REPO="$GITHUB_REPOSITORY"
+          COMMENTER="$COMMENT_USER"
 
           # Fetch the commenter's repo-level permission grant
           GRANTED=$(curl -s -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
@@ -35,9 +42,14 @@ jobs:
     needs: check-permissions
     if: ${{ (needs.check-permissions.outputs.permission == 'admin' || needs.check-permissions.outputs.permission == 'write') && github.event.issue.pull_request != null && contains(github.event.comment.body, '/test-examples')}}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
     outputs:
       example_list: ${{ steps.get-example-list-name.outputs.example-list }}
       example_hash: ${{ steps.get-example-list-name.outputs.example-hash }}
+      commit_sha: ${{ steps.checkout-pr.outputs.commit-sha }}
 
     steps:
       - name: Checkout
@@ -45,15 +57,31 @@ jobs:
         with:
           submodules: true
 
+      # The comment must name the commit the commenter reviewed
+      # (/test-examples="examples/..." sha=<at least 7 hex digits of the PR head>).
+      # The run refuses if the PR head has moved since, so a commit pushed after
+      # review never runs with the test credentials.
       - name: Checkout PR
         id: checkout-pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT: ${{ github.event.comment.body }}
+          PR_NUMBER: ${{ github.event.issue.number }}
         run: |
-          gh pr checkout ${{ github.event.issue.number }}
+          WANT=$(printf '%s\n' "$COMMENT" | grep -oE 'sha=[0-9a-f]{7,40}' | head -1 | cut -d= -f2)
+          if [ -z "$WANT" ]; then
+            echo "::error::Name the reviewed commit: /test-examples=\"...\" sha=<PR head sha, at least 7 hex digits>"
+            exit 1
+          fi
+          HEAD=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
+          case "$HEAD" in
+            "$WANT"*) ;;
+            *) echo "::error::PR head is $HEAD, not the reviewed commit $WANT; review the new commits and comment again"; exit 1 ;;
+          esac
+          gh pr checkout "$PR_NUMBER"
+          git checkout --detach "$HEAD"
           git submodule update --init --recursive
-          OUTPUT=$(git log -1 --format='%H')
-          echo "commit-sha=$OUTPUT" >> $GITHUB_OUTPUT
+          echo "commit-sha=$HEAD" >> "$GITHUB_OUTPUT"
 
 
       - name: Prepare The Example List
@@ -95,6 +123,10 @@ jobs:
       - get-example-list
     if: ${{ (needs.check-permissions.outputs.permission == 'admin' || needs.check-permissions.outputs.permission == 'write') && github.event.issue.pull_request != null && contains(github.event.comment.body, '/test-examples')}}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
 
     steps:
       - name: Cleanup Disk
@@ -118,15 +150,19 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Test exactly the commit the first job checked against the comment.
       - name: Checkout PR
         id: checkout-pr
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          SHA: ${{ needs.get-example-list.outputs.commit_sha }}
         run: |
-          gh pr checkout ${{ github.event.issue.number }}
+          test -n "$SHA"
+          gh pr checkout "$PR_NUMBER"
+          git checkout --detach "$SHA"
           git submodule update --init --recursive
-          OUTPUT=$(git log -1 --format='%H')
-          echo "commit-sha=$OUTPUT" >> $GITHUB_OUTPUT
+          echo "commit-sha=$SHA" >> "$GITHUB_OUTPUT"
 
 
       - name: Vendor Dependencies
