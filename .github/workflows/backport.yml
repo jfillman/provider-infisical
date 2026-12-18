@@ -9,10 +9,17 @@ on:
   pull_request_target:
     types: [closed]
 
+permissions:
+  contents: read
+
 jobs:
   open-pr:
     runs-on: ubuntu-latest
     if: github.event.pull_request.merged
+    # backport-action pushes backport branches and opens, comments on and labels pull requests with the job token.
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
