@@ -13,9 +13,16 @@ env:
   GOLANGCI_VERSION: 'v2.12.1'
   DOCKER_BUILDX_VERSION: 'v0.34.1'
 
+permissions:
+  contents: read
+
 jobs:
   detect-noop:
     runs-on: ubuntu-24.04
+    # skip-duplicate-actions lists this repository's workflow runs through the Actions API.
+    permissions:
+      actions: read
+      contents: read
     outputs:
       noop: ${{ steps.noop.outputs.should_skip }}
     steps:

@@ -9,6 +9,9 @@ on:
   pull_request_target:
     types: [closed]
 
+permissions:
+  contents: read
+
 jobs:
   open-pr:
     runs-on: ubuntu-latest
